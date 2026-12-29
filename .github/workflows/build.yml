@@ -17,7 +17,7 @@ jobs:
             args: ""
           - platform: windows-latest
             target: x86_64-pc-windows-msvc
-            args: ""
+            args: "--target x86_64-pc-windows-msvc"
           - platform: macos-latest
             target: aarch64-apple-darwin
             args: "--target aarch64-apple-darwin"
@@ -79,4 +79,4 @@ jobs:
           path: |
             src-tauri/target/${{ matrix.target }}/release/bundle/
             src-tauri/target/${{ matrix.target }}/release/mintcat*
-          if-no-files-found: ignore
+          if-no-files-found: error
