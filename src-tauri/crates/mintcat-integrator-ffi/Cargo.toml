@@ -15,5 +15,5 @@ mintcat-integrator-api = { path = "../mintcat-integrator-api" }
 mintcat-integrator-core = { path = "../mintcat-integrator-core" }
 md5 = "0.7"
 reqwest = { version = "0.12", features = ["blocking", "native-tls"] }
-zip = { version = "2.2.0", default-features = false, features = ["aes-crypto", "deflate", "time"] }
+zip = { version = "2.2.0", default-features = false, features = ["aes-crypto", "bzip2", "deflate", "deflate64", "lzma", "time", "zstd"] }
 url = "2"

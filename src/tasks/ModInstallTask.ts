@@ -9,7 +9,7 @@ import { MessageBox } from '@/components/MessageBox';
 import { ForeignPaksConfirmContent } from '@/components/ForeignPaksConfirmContent';
 import React from 'react';
 import { t } from 'i18next';
-import { exists, stat } from '@tauri-apps/plugin-fs';
+import { exists, readTextFile, stat } from '@tauri-apps/plugin-fs';
 import { ModSourceType } from '@/models/mod/types';
 import { MODCAT_PLATFORM } from '@/apis/modcat';
 import { ensureInternalAssets } from '@/services/InternalAssetService';
@@ -50,6 +50,36 @@ async function fileSizeAndMtime(filePath: string): Promise<{ size: number; mtime
     return { size: 0, mtime: 0 };
 }
 
+const INSTALL_PIPELINE_VERSION = 2;
+
+async function hasValidLiveDrgUe4ssSetup(drgPakPath: string): Promise<boolean> {
+    try {
+        const parts = drgPakPath.replace(/[\\/]+$/, '').split(/[\\/]/);
+        if (parts.length < 4) {
+            return false;
+        }
+        const sep = drgPakPath.includes('\\') ? '\\' : '/';
+        const fsdRoot = parts.slice(0, parts.length - 3).join(sep);
+        const binDir = `${fsdRoot}${sep}Binaries${sep}Win64`;
+        const dwmapiPath = `${binDir}${sep}dwmapi.dll`;
+        const ue4ssDllPath = `${binDir}${sep}ue4ss${sep}UE4SSL.dll`;
+        const settingsPath = `${binDir}${sep}ue4ss${sep}UE4SS-settings.ini`;
+        if (!(await exists(dwmapiPath)) || !(await exists(ue4ssDllPath)) || !(await exists(settingsPath))) {
+            return false;
+        }
+        const ini = await readTextFile(settingsPath);
+        return (
+            /^\s*bUseUObjectArrayCache\s*=\s*false\b/im.test(ini) &&
+            /^\s*HookInitGameState\s*=\s*0\b/im.test(ini) &&
+            /^\s*HookProcessLocalScriptFunction\s*=\s*0\b/im.test(ini) &&
+            /^\s*HookProcessEvent\s*=\s*1\b/im.test(ini) &&
+            /^\s*HookUFunctionBind\s*=\s*1\b/im.test(ini)
+        );
+    } catch {
+        return false;
+    }
+}
+
 export async function computeInstallManifestHash(
     enabledMods: CompleteModData[],
     ue4ssEnabled: boolean,
@@ -76,6 +106,7 @@ export async function computeInstallManifestHash(
     const rcStat    = await fileSizeAndMtime(assetPaths?.rcZipPath || "");
 
     const manifest = {
+        pipelineVersion: INSTALL_PIPELINE_VERSION,
         mods: modEntries,
         ue4ssMode: ue4ssEnabled ? "Enabled" : "Disabled",
         ...(compressModPak ? { compressModPak } : {}),
@@ -342,9 +373,14 @@ export class ModInstallTask implements ITask {
         );
         const savedHash = await profileVM.getActiveProfileInstallHash();
         const installedHash = await profileVM.getActiveGameInstalledHash();
+        const liveUe4ssOk =
+            !ue4ssEnabled || isRc || enabledMods.length === 0
+                ? true
+                : await hasValidLiveDrgUe4ssSetup(drgPakPath);
         if (
             !hasUnpackedMod &&
             installType === "mintcat_installed" &&
+            liveUe4ssOk &&
             currentHash === savedHash &&
             currentHash === installedHash
         ) {
@@ -353,12 +389,25 @@ export class ModInstallTask implements ITask {
             return;
         }
 
-        // Step 8: Uninstall old mods
-        await context.setStep(t('Uninstall old version'), 8, TOTAL_STEPS);
-        await context.setMessage(t('Uninstalling old mods...'));
-        await IntegrateApi.uninstall(drgPakPath, true);
+        if (enabledMods.length === 0) {
+            await context.setStep(t('Uninstall old version'), 8, TOTAL_STEPS);
+            await context.setMessage(t('Uninstalling old mods...'));
+            await IntegrateApi.uninstall(drgPakPath, true);
 
-        // Step 9: Install mods
+            await profileVM.setActiveProfileInstallHash(currentHash);
+            await profileVM.setActiveGameInstalledHash(currentHash);
+
+            await context.setStep(t('Install mods'), 9, TOTAL_STEPS);
+            await context.setMessage(t("Installation Finish"));
+            await context.updateProgress(100);
+            return;
+        }
+
+        // Step 8: Preserve current installation until staged build succeeds
+        await context.setStep(t('Uninstall old version'), 8, TOTAL_STEPS);
+        await context.setMessage(t('Preparing to install mods...'));
+
+        // Step 9: Install mods (atomic swap happens inside backend after build succeeds)
         await context.setStep(t('Install mods'), 9, TOTAL_STEPS);
         await context.setMessage(`${t('Preparing to install mods...')} (${enabledMods.length} ${t('mods')})`);
 

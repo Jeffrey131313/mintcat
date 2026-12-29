@@ -81,36 +81,76 @@ export class IntegrateApi  {
         rcZipPath?: string,
         compressModPak: boolean = false
     ) {
-        return new Promise<boolean>(async (resolve, reject) => {
-            await BackendRuntimeApi.invoke('install_mods', {
-                gamePath: gamePath,
-                modListJson: modListJson,
-                skipUe4ss: skipUe4ss,
-                ue4ssZipPath: ue4ssZipPath ?? null,
-                drgZipPath: drgZipPath ?? null,
-                rcZipPath: rcZipPath ?? null,
-                compressModPak,
-            });
+        return new Promise<boolean>((resolve, reject) => {
+            let settled = false;
+            let unlistenSuccess: (() => void) | undefined;
+            let unlistenError: (() => void) | undefined;
 
-            await onceEvent('install-success', async () => {
-                resolve(true);
-            });
-            await onceEvent('install-error', async (errorMsg) => {
-                await emitEvent("status-bar-percent", 0);
-                const payload = errorMsg ?? "Unknown error";
-                await emitEvent("app-error", payload as EventPayload<'app-error'>);
-                let normalized: string;
-                if (typeof payload === 'string') {
-                    const raw = payload === 'Load failed' ? 'error.release_check_network' : payload;
-                    const translated = t(raw);
-                    normalized = translated !== raw ? translated : raw;
-                } else {
-                    const { key, ...params } = payload;
-                    const translated = t(key, params as Record<string, unknown>);
-                    normalized = translated !== key ? translated : key;
+            const cleanup = () => {
+                unlistenSuccess?.();
+                unlistenError?.();
+            };
+
+            const settleResolve = (value: boolean) => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                resolve(value);
+            };
+
+            const settleReject = (err: Error) => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                reject(err);
+            };
+
+            void (async () => {
+                try {
+                    // Register listeners before spawning backend install thread to avoid missing early errors.
+                    [unlistenSuccess, unlistenError] = await Promise.all([
+                        onceEvent('install-success', () => {
+                            settleResolve(true);
+                        }),
+                        onceEvent('install-error', async (errorMsg) => {
+                            await emitEvent("status-bar-percent", 0);
+                            const payload = errorMsg ?? "Unknown error";
+                            await emitEvent("app-error", payload as EventPayload<'app-error'>);
+                            let normalized: string;
+                            if (typeof payload === 'string') {
+                                const raw = payload === 'Load failed' ? 'error.release_check_network' : payload;
+                                const translated = t(raw);
+                                normalized = translated !== raw ? translated : raw;
+                            } else {
+                                const { key, ...params } = payload;
+                                const translated = t(key, params as Record<string, unknown>);
+                                normalized = translated !== key ? translated : key;
+                            }
+                            settleReject(new Error(normalized));
+                        }),
+                    ]);
+
+                    if (settled) {
+                        cleanup();
+                        return;
+                    }
+
+                    await BackendRuntimeApi.invoke('install_mods', {
+                        gamePath: gamePath,
+                        modListJson: modListJson,
+                        skipUe4ss: skipUe4ss,
+                        ue4ssZipPath: ue4ssZipPath ?? null,
+                        drgZipPath: drgZipPath ?? null,
+                        rcZipPath: rcZipPath ?? null,
+                        compressModPak,
+                    });
+                } catch (err) {
+                    const error = err instanceof Error ? err : new Error(String(err));
+                    await emitEvent("status-bar-percent", 0);
+                    await emitEvent("app-error", error.message as EventPayload<'app-error'>);
+                    settleReject(error);
                 }
-                reject(new Error(normalized));
-            });
+            })();
         });
     }
 

@@ -2,17 +2,19 @@ use anyhow::Context;
 use mintcat_integrator_api::{ConflictCheckModInfo, ModConflict};
 use std::collections::HashMap;
 use std::fs;
-use std::io::BufReader;
+use std::io::{BufReader, Cursor, Read, Seek};
+use std::path::Path;
 use walkdir::WalkDir;
 
-fn get_pak_files(pak_path: &str) -> anyhow::Result<Vec<String>> {
-    let file = fs::File::open(pak_path)
-        .with_context(|| format!("Failed to open pak file: {}", pak_path))?;
-    let mut reader = BufReader::new(file);
+use crate::common::zip::{is_zip_header, read_zip_entries_by_extension};
 
+fn collect_pak_entry_paths<R: Read + Seek>(
+    reader: &mut R,
+    label: &str,
+) -> anyhow::Result<Vec<String>> {
     let pak = repak::PakBuilder::new()
-        .reader(&mut reader)
-        .with_context(|| format!("Failed to parse pak file: {}", pak_path))?;
+        .reader(reader)
+        .with_context(|| format!("Failed to parse pak file: {}", label))?;
 
     let mount_point = pak.mount_point();
     let files: Vec<String> = pak
@@ -35,6 +37,34 @@ fn get_pak_files(pak_path: &str) -> anyhow::Result<Vec<String>> {
     Ok(files)
 }
 
+fn get_pak_files(pak_path: &str) -> anyhow::Result<Vec<String>> {
+    let path = Path::new(pak_path);
+    if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("dll") || e.eq_ignore_ascii_case("js"))
+    {
+        return Ok(Vec::new());
+    }
+
+    if is_zip_header(path)? {
+        let paks = read_zip_entries_by_extension(path, "pak")?;
+        let mut all_files = Vec::new();
+        for (entry_name, bytes) in paks {
+            let mut cursor = Cursor::new(bytes);
+            if let Ok(files) = collect_pak_entry_paths(&mut cursor, &entry_name) {
+                all_files.extend(files);
+            }
+        }
+        return Ok(all_files);
+    }
+
+    let file = fs::File::open(path)
+        .with_context(|| format!("Failed to open pak file: {}", pak_path))?;
+    let mut reader = BufReader::new(file);
+    collect_pak_entry_paths(&mut reader, pak_path)
+}
+
 fn content_prefix_for_game(game_name: Option<&str>) -> &'static str {
     match game_name {
         Some(name) if name.eq_ignore_ascii_case("rc") => "roguecore",
@@ -43,7 +73,7 @@ fn content_prefix_for_game(game_name: Option<&str>) -> &'static str {
 }
 
 fn get_unpacked_mod_files(dir_path: &str, content_prefix: &str) -> anyhow::Result<Vec<String>> {
-    let path = std::path::Path::new(dir_path);
+    let path = Path::new(dir_path);
     let content_path = path.join("Content");
 
     if !content_path.is_dir() {
@@ -79,7 +109,7 @@ fn get_directory_mod_pak_files(
     dir_path: &str,
     content_prefix: &str,
 ) -> anyhow::Result<Vec<String>> {
-    let path = std::path::Path::new(dir_path);
+    let path = Path::new(dir_path);
     let mut all_files = Vec::new();
 
     let content_path = path.join("Content");
@@ -98,7 +128,7 @@ fn get_directory_mod_pak_files(
                     && entry_path
                         .extension()
                         .and_then(|e| e.to_str())
-                        .map_or(false, |e| e.eq_ignore_ascii_case("pak"))
+                        .is_some_and(|e| e.eq_ignore_ascii_case("pak"))
                 {
                     if let Some(p) = entry_path.to_str() {
                         if let Ok(files) = get_pak_files(p) {

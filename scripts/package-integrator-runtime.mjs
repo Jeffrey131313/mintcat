@@ -17,7 +17,9 @@ const root = path.join(__dirname, '..');
 const srcTauri = path.join(root, 'src-tauri');
 const cargoTargetDir = process.env.CARGO_TARGET_DIR || path.join(srcTauri, 'target');
 const target = process.env.INTEGRATOR_TARGET || process.argv[2] || '';
-const isWindowsTarget = target.includes('windows');
+const isWindowsTarget = target
+  ? target.includes('windows')
+  : process.platform === 'win32';
 const builtRuntimeFileName = isWindowsTarget
   ? 'mintcat_integrator.dll'
   : process.platform === 'darwin'

@@ -36,3 +36,4 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+release/backend-runtime/mintcat_backend_runtime_0.6.0_x64.dll

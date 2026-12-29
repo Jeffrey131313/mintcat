@@ -71,15 +71,15 @@ export const LocalTab = React.forwardRef(({}: any, ref) => {
         const fileInfo = await stat(filePath);
         const fileItem = await makeFileItem(filePath);
 
-        // Accept: .pak files, .zip files, or valid unpacked mod directories
+        // Accept: .pak/.zip/.dll/.js files (case-insensitive) or valid unpacked mod directories
         if (fileInfo.isDirectory) {
             // For directories, only accept if it's a valid unpacked mod
             if (!fileItem.isUnpackedMod) {
                 return;
             }
         } else {
-            // For files, only accept .pak or .zip
-            if (!(filePath.endsWith(".zip") || filePath.endsWith(".pak"))) {
+            const lowerPath = filePath.toLowerCase();
+            if (!(lowerPath.endsWith(".zip") || lowerPath.endsWith(".pak") || lowerPath.endsWith(".dll") || lowerPath.endsWith(".js"))) {
                 return;
             }
         }
@@ -109,7 +109,7 @@ export const LocalTab = React.forwardRef(({}: any, ref) => {
         const results = await open({
             filters: [{
                 name: '*',
-                extensions: ['pak', 'zip'],
+                extensions: ['pak', 'zip', 'dll', 'js'],
             }],
             multiple: true,
         });
@@ -199,7 +199,7 @@ export const LocalTab = React.forwardRef(({}: any, ref) => {
                                               item.type === "folder" ? (
                                                   item.isUnpackedMod ? <FolderOpenOutlined style={{color: '#52c41a'}}/> : <FolderOutlined/>
                                               ) :
-                                              item.type === ".pak" ? <FilePptOutlined/> : <FileZipOutlined/>
+                                              item.type.toLowerCase() === ".pak" || item.type.toLowerCase() === "pak" ? <FilePptOutlined/> : <FileZipOutlined/>
                                           }
                                           <span>
                                               {item.name}

@@ -1,7 +1,7 @@
 use crate::uasset_utils::paths::{PakPath, PakPathBuf, PakPathComponentTrait};
 use anyhow::{Context, Result};
 use repak::PakWriter;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read, Seek, Write};
 use unreal_asset::Asset;
 
@@ -14,6 +14,7 @@ struct Dir {
 pub struct ModBundleWriter<W: Write + Seek> {
     pak_writer: PakWriter<W>,
     directories: HashMap<String, Dir>,
+    written_paths: HashSet<String>,
     compress: bool,
 }
 
@@ -47,6 +48,7 @@ impl<W: Write + Seek> ModBundleWriter<W> {
                 None,
             ),
             directories,
+            written_paths: HashSet::new(),
             compress,
         })
     }
@@ -68,6 +70,14 @@ impl<W: Write + Seek> ModBundleWriter<W> {
 
     pub fn write_file(&mut self, data: &[u8], path: &str) -> Result<()> {
         let normalized_path = self.normalize_path(path);
+        let dedup_key = normalized_path.as_str().to_ascii_lowercase();
+        if !self.written_paths.insert(dedup_key) {
+            log::warn!(
+                "Skipping duplicate pak entry write: {}",
+                normalized_path.as_str()
+            );
+            return Ok(());
+        }
         self.pak_writer
             .write_file(normalized_path.as_str(), self.compress, data)
             .with_context(|| format!("Failed to write file to pak: {}", path))?;

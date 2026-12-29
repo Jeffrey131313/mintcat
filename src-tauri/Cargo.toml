@@ -68,7 +68,7 @@ mintcat-integrator-api = { path = "crates/mintcat-integrator-api" }
 libloading = "0.8"
 
 # integrate
-zip = { version = "2.2.0", default-features = false, features = ["aes-crypto", "deflate", "time"] }
+zip = { version = "2.2.0", default-features = false, features = ["aes-crypto", "bzip2", "deflate", "deflate64", "lzma", "time", "zstd"] }
 
 # 系统代理检测（未手动设置代理时使用），通过注册表读取兼容所有 Win10 版本
 [target.'cfg(windows)'.dependencies]

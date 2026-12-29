@@ -32,11 +32,14 @@ pub fn is_mintcat_audio_pak(filename: &str) -> bool {
     filename.contains(AUDIO_PAK_INFIX) && filename.ends_with(AUDIO_PAK_SUFFIX)
 }
 
-pub fn cleanup_audio_paks(paks_dir: &Path) -> Result<()> {
+pub fn cleanup_obsolete_audio_paks(
+    paks_dir: &Path,
+    keep_filenames: &std::collections::HashSet<String>,
+) -> Result<()> {
     if let Ok(entries) = std::fs::read_dir(paks_dir) {
         for entry in entries.flatten() {
             if let Some(name) = entry.file_name().to_str() {
-                if is_mintcat_audio_pak(name) {
+                if is_mintcat_audio_pak(name) && !keep_filenames.contains(name) {
                     std::fs::remove_file(entry.path()).with_context(|| {
                         format!("Failed to remove audio pak: {:?}", entry.path())
                     })?;
@@ -45,6 +48,10 @@ pub fn cleanup_audio_paks(paks_dir: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+pub fn cleanup_audio_paks(paks_dir: &Path) -> Result<()> {
+    cleanup_obsolete_audio_paks(paks_dir, &std::collections::HashSet::new())
 }
 
 pub fn verify_audio_only_from_bytes(pak_data: &[u8]) -> Result<bool> {
@@ -96,6 +103,9 @@ pub fn zip_contains_file_name(path: &Path, file_name: &str) -> Result<bool> {
         let entry = archive
             .by_index(i)
             .with_context(|| format!("Failed to inspect zip entry at index {}", i))?;
+        if entry.is_dir() {
+            continue;
+        }
         let entry_name = entry.name().replace('\\', "/");
         if Path::new(&entry_name)
             .file_name()

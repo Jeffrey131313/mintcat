@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{path::BaseDirectory, AppHandle, Manager};
 
 const ABI_VERSION: u32 = 1;
+const BACKEND_RUNTIME_ABI_VERSION: u32 = 1;
 const BUNDLED_RUNTIME_VERSION: &str = "bundled";
 const PUBLIC_KEY: &str = "";
 
@@ -333,6 +334,18 @@ unsafe fn validate_library_abi(library: &Library) -> Result<()> {
     if abi_version() != ABI_VERSION {
         anyhow::bail!("integrator ABI mismatch");
     }
+    let backend_abi_version = *library
+        .get::<AbiVersionFn>(b"mintcat_backend_runtime_abi_version")
+        .context("missing mintcat_backend_runtime_abi_version")?;
+    if backend_abi_version() != BACKEND_RUNTIME_ABI_VERSION {
+        anyhow::bail!("backend runtime ABI mismatch");
+    }
+    let _ = library
+        .get::<BackendInvokeFn>(b"mintcat_backend_runtime_invoke")
+        .context("missing mintcat_backend_runtime_invoke")?;
+    let _ = library
+        .get::<FreeStringFn>(b"mintcat_integrator_free_string")
+        .context("missing mintcat_integrator_free_string")?;
     Ok(())
 }
 
@@ -374,22 +387,27 @@ fn runtime_file_name() -> &'static str {
     }
 }
 
-fn bundled_runtime_path(app: &AppHandle) -> Result<PathBuf> {
-    let resource_path = app
-        .path()
-        .resolve(
-            format!("plugins/{}", runtime_file_name()),
-            BaseDirectory::Resource,
-        )
-        .context("failed to resolve bundled integrator runtime")?;
-    if resource_path.is_file() {
-        return Ok(resource_path);
+#[cfg(debug_assertions)]
+fn target_library_file_name() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "mintcat_integrator.dll"
     }
+    #[cfg(target_os = "macos")]
+    {
+        "libmintcat_integrator.dylib"
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        "libmintcat_integrator.so"
+    }
+}
 
+fn bundled_runtime_path(app: &AppHandle) -> Result<PathBuf> {
     #[cfg(debug_assertions)]
     if let Some(dev_path) = dev_runtime_candidates()
         .into_iter()
-        .find(|path| path.is_file())
+        .find(|path| path.is_file() && unsafe { validate_abi(path).is_ok() })
     {
         log::info!(
             "[IntegratorRuntime] using local dev runtime: {:?}",
@@ -397,6 +415,14 @@ fn bundled_runtime_path(app: &AppHandle) -> Result<PathBuf> {
         );
         return Ok(dev_path);
     }
+
+    let resource_path = app
+        .path()
+        .resolve(
+            format!("plugins/{}", runtime_file_name()),
+            BaseDirectory::Resource,
+        )
+        .context("failed to resolve bundled integrator runtime")?;
 
     Ok(resource_path)
 }
@@ -409,15 +435,19 @@ fn dev_runtime_candidates() -> Vec<PathBuf> {
         .unwrap_or_else(|| manifest_dir.join("target"));
     let profile = option_env!("PROFILE").unwrap_or("debug");
     let runtime_name = runtime_file_name();
+    let target_lib_name = target_library_file_name();
 
     vec![
+        target_dir.join(profile).join(runtime_name),
+        target_dir.join(profile).join(target_lib_name),
+        target_dir.join("debug").join(runtime_name),
+        target_dir.join("debug").join(target_lib_name),
+        target_dir.join("release").join(runtime_name),
+        target_dir.join("release").join(target_lib_name),
         manifest_dir
             .join("assets")
             .join("plugins")
             .join(runtime_name),
-        target_dir.join(profile).join(runtime_name),
-        target_dir.join("debug").join(runtime_name),
-        target_dir.join("release").join(runtime_name),
     ]
 }
 
@@ -466,9 +496,21 @@ fn active_downloaded_library_path(app: &AppHandle) -> Option<PathBuf> {
     valid_version(&version).ok()?;
     let path = versions_dir(app)
         .ok()?
-        .join(version)
+        .join(&version)
         .join(runtime_file_name());
-    path.is_file().then_some(path)
+    if !path.is_file() {
+        return None;
+    }
+    if let Err(error) = unsafe { validate_abi(&path) } {
+        log::warn!(
+            "[IntegratorRuntime] ignoring incompatible downloaded runtime {:?} ({}): {:#}",
+            path,
+            version,
+            error
+        );
+        return None;
+    }
+    Some(path)
 }
 
 fn status(app: AppHandle) -> Result<IntegratorRuntimeStatus, String> {

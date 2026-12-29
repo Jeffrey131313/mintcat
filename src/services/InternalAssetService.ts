@@ -253,7 +253,7 @@ export async function ensureInternalAssets(
         : { version: '0', path: '', valid: true };
     const secondActive = await readInternalAssetActive(secondManifestKey, game, channel, secondAssetName);
 
-    const ue4ssZipPath = ue4ssActive.path;
+    let ue4ssZipPath = ue4ssActive.path;
     let secondZipPath = secondActive.path;
 
     const ue4sslVersionForCheck = ue4ssActive.valid ? ue4ssActive.version : '0';
@@ -296,8 +296,8 @@ export async function ensureInternalAssets(
         if (!r.latestVersion || !r.md5) {
             throw new Error(t('mod.missingVersionOrMd5', { name: 'UE4SSL' }));
         }
-        const destPath = await internalAssetPath('ue4ssl', game, channel, r.latestVersion, ASSET_UE4SSL);
-        downloadQueue.push({ result: r, appType: 'ue4ssl', destPath, manifestKey: 'ue4ssl' });
+        ue4ssZipPath = await internalAssetPath('ue4ssl', game, channel, r.latestVersion, ASSET_UE4SSL);
+        downloadQueue.push({ result: r, appType: 'ue4ssl', destPath: ue4ssZipPath, manifestKey: 'ue4ssl' });
     }
 
     if (needSecond) {
@@ -350,8 +350,8 @@ export async function ensureInternalAssets(
     updateProgress(100);
 
     // 最终校验：确认文件存在且为有效 ZIP
-    const ue4ssOk = !includeUe4ss || (await exists(ue4ssZipPath) && await IntegrateApi.validateZipFile(ue4ssZipPath));
-    const secondOk = await exists(secondZipPath) && await IntegrateApi.validateZipFile(secondZipPath);
+    const ue4ssOk = !includeUe4ss || (Boolean(ue4ssZipPath) && await exists(ue4ssZipPath) && await IntegrateApi.validateZipFile(ue4ssZipPath));
+    const secondOk = Boolean(secondZipPath) && await exists(secondZipPath) && await IntegrateApi.validateZipFile(secondZipPath);
     if (!ue4ssOk || !secondOk) {
         const missing = [(!ue4ssOk && ASSET_UE4SSL), (!secondOk && (game === 'rc' ? ASSET_RC : ASSET_DRG))].filter(Boolean);
         throw new Error(t('internalAssets.missingAfterCheck', { files: missing.join(', ') }));
